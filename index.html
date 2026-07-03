@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prototipo Escáner OCR Mejorado</title>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            margin: 0;
+            min-height: 100vh;
+        }
+        .container {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            max-width: 400px;
+            width: 100%;
+            text-align: center;
+        }
+        .video-container {
+            position: relative;
+            width: 100%;
+            border-radius: 8px;
+            overflow: hidden;
+            background: #000;
+        }
+        #video {
+            width: 100%;
+            height: auto;
+            display: block;
+            transform: scaleX(-1);
+        }
+        #canvas {
+            display: none;
+        }
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        .corner {
+            position: absolute;
+            width: 40px;
+            height: 40px;
+            border: 3px solid #00ff00;
+            opacity: 0.8;
+        }
+        .corner-tl { top: 20px; left: 20px; border-right: none; border-bottom: none; }
+        .corner-tr { top: 20px; right: 20px; border-left: none; border-bottom: none; }
+        .corner-bl { bottom: 20px; left: 20px; border-right: none; border-top: none; }
+        .corner-br { bottom: 20px; right: 20px; border-left: none; border-top: none; }
+        .reticle {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 60px;
+            height: 60px;
+            border: 2px solid rgba(255,255,255,0.5);
+            border-radius: 50%;
+        }
+        .reticle::before, .reticle::after {
+            content: "";
+            position: absolute;
+            background: rgba(255,255,255,0.5);
+        }
+        .reticle::before {
+            width: 2px;
+            height: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+        .reticle::after {
+            width: 100%;
+            height: 2px;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+        .scan-line {
+            position: absolute;
+            width: 100%;
+            height: 3px;
+            background: linear-gradient(90deg, transparent, #00ff00, transparent);
+            top: 0;
+            left: 0;
+            opacity: 0;
+        }
+        .scan-line.scanning {
+            animation: scanMove 2s linear infinite;
+            opacity: 1;
+        }
+        @keyframes scanMove {
+            0% { top: 0; }
+            100% { top: 100%; }
+        }
+        .focus-indicator {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 80px;
+            height: 80px;
+            border: 3px solid #00ff00;
+            border-radius: 50%;
+            opacity: 0;
+            animation: focusPulse 1s ease-in-out;
+        }
+        @keyframes focusPulse {
+            0% { transform: translate(-50%, -50%) scale(0.5); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1.5); opacity: 0; }
+        }
+        .status-indicator {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #ff0000;
+            box-shadow: 0 0 5px rgba(255,0,0,0.5);
+        }
+        .status-indicator.active {
+            background: #00ff00;
+            box-shadow: 0 0 5px rgba(0,255,0,0.5);
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        .progress-bar {
+            width: 100%;
+            height: 6px;
+            background: #e0e0e0;
+            border-radius: 3px;
+            margin: 10px 0;
+            overflow: hidden;
+            display: none;
+        }
+        .progress-bar.active {
+            display: block;
+        }
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #007bff, #00ff00);
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+        .btn {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 18px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 10px 0;
+            width: 100%;
+            transition: background 0.3s ease;
+        }
+        .btn:hover {
+            background: #0056b3;
+        }
+        .btn:disabled {
+            background: #6c757d;
+            cursor: not-allowed;
+        }
+        .btn-auto {
+            background: #28a745;
+        }
+        .btn-auto:hover {
+            background: #1e7e34;
+        }
+        .btn-auto.active {
+            background: #dc3545;
+        }
+        .btn-auto.active:hover {
+            background: #c82333;
+        }
+        #status {
+            font-weight: bold;
+            margin: 10px 0;
+            color: #555;
+            font-size: 0.9em;
+        }
+        .success { color: #28a745; font-size: 1.2em; font-weight: bold; }
+        .error { color: #dc3545; font-size: 1.2em; font-weight: bold; }
+        .code-box {
+            background: #e9ecef;
+            padding: 10px;
+            border-radius: 5px;
+            margin-top: 10px;
+            font-family: monospace;
+            font-size: 1.2em;
+        }
+        .confidence-meter {
+            margin-top: 10px;
+            font-size: 0.85em;
+            color: #666;
+        }
+        .confidence-bar {
+            width: 100%;
+            height: 8px;
+            background: #ddd;
+            border-radius: 4px;
+            margin-top: 5px;
+            overflow: hidden;
+        }
+        .confidence-fill {
+            height: 100%;
+            background: #007bff;
+            transition: width 0.3s ease, background 0.3s ease;
+        }
+        .stability-indicator {
+            font-size: 0.8em;
+            color: #666;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Escáner de Texto Mejorado</h2>
+    
+    <div class="video-container">
+        <video id="video" autoplay playsinline></video>
+        <div class="overlay">
+            <div class="status-indicator" id="cameraStatus"></div>
+            <div class="corner corner-tl"></div>
+            <div class="corner corner-tr"></div>
+            <div class="corner corner-bl"></div>
+            <div class="corner corner-br"></div>
+            <div class="reticle"></div>
+            <div class="scan-line" id="scanLine"></div>
+            <div class="focus-indicator" id="focusIndicator"></div>
+        </div>
+    </div>
+    
+    <div class="progress-bar" id="progressBar">
+        <div class="progress-fill" id="progressFill"></div>
+    </div>
+    
+    <button class="btn" id="btnScan" onclick="escanearTexto()">Escanear Texto</button>
+    <button class="btn btn-auto" id="btnAuto" onclick="toggleAutoScan()">Auto-Scan: OFF</button>
+    
+    <div id="status">Iniciando cámara...</div>
+    <div class="stability-indicator" id="stabilityIndicator"></div>
+    
+    <div id="resultado"></div>
+    
+    <canvas id="canvas"></canvas>
+</div>
+
+<script>
+    const CODIGO_SECRETO = "ej-2026AB";
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const context = canvas.getContext("2d");
+    const btnScan = document.getElementById("btnScan");
+    const btnAuto = document.getElementById("btnAuto");
+    const statusEl = document.getElementById("status");
+    const resultadoEl = document.getElementById("resultado");
+    const cameraStatus = document.getElementById("cameraStatus");
+    const scanLine = document.getElementById("scanLine");
+    const focusIndicator = document.getElementById("focusIndicator");
+    const progressBar = document.getElementById("progressBar");
+    const progressFill = document.getElementById("progressFill");
+    const stabilityIndicator = document.getElementById("stabilityIndicator");
+
+    let autoScanEnabled = false;
+    let autoScanInterval = null;
+    let isScanning = false;
+    let lastFrameData = null;
+    let stabilityCount = 0;
+    const STABILITY_THRESHOLD = 3;
+
+    async function iniciarCamara() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ 
+                video: { 
+                    facingMode: "environment",
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 }
+                } 
+            });
+            video.srcObject = stream;
+            cameraStatus.classList.add("active");
+            statusEl.innerText = "Cámara activa. Enfoca el texto en el recuadro.";
+            
+            video.addEventListener("loadeddata", () => {
+                detectStability();
+            });
+        } catch (err) {
+            statusEl.innerText = "Error al acceder a la cámara: " + err.message;
+            statusEl.className = "error";
+            cameraStatus.classList.remove("active");
+        }
+    }
+
+    function detectStability() {
+        if (!video.videoWidth) return;
+        
+        canvas.width = 320;
+        canvas.height = 240;
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        
+        const currentFrameData = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        
+        if (lastFrameData) {
+            let diff = 0;
+            for (let i = 0; i < currentFrameData.length; i += 4) {
+                diff += Math.abs(currentFrameData[i] - lastFrameData[i]) +
+                       Math.abs(currentFrameData[i+1] - lastFrameData[i+1]) +
+                       Math.abs(currentFrameData[i+2] - lastFrameData[i+2]);
+            }
+            
+            const avgDiff = diff / (currentFrameData.length / 4);
+            
+            if (avgDiff < 10) {
+                stabilityCount++;
+            } else {
+                stabilityCount = 0;
+            }
+            
+            if (stabilityCount >= STABILITY_THRESHOLD) {
+                stabilityIndicator.innerText = "✓ Estable";
+                stabilityIndicator.style.color = "#28a745";
+            } else {
+                stabilityIndicator.innerText = "Movimiento detectado...";
+                stabilityIndicator.style.color = "#dc3545";
+            }
+        }
+        
+        lastFrameData = currentFrameData;
+        requestAnimationFrame(detectStability);
+    }
+
+    function preprocesarImagen() {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        
+        const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+        const data = imageData.data;
+        
+        for (let i = 0; i < data.length; i += 4) {
+            const avg = (data[i] + data[i + 1] + data[i + 2]) / 3;
+            const factor = 1.2;
+            const brightness = 20;
+            
+            data[i] = Math.min(255, Math.max(0, (avg - 128) * factor + 128 + brightness));
+            data[i + 1] = Math.min(255, Math.max(0, (avg - 128) * factor + 128 + brightness));
+            data[i + 2] = Math.min(255, Math.max(0, (avg - 128) * factor + 128 + brightness));
+        }
+        
+        context.putImageData(imageData, 0, 0);
+    }
+
+    async function escanearTexto() {
+        if (isScanning) return;
+        isScanning = true;
+        
+        btnScan.disabled = true;
+        statusEl.innerText = "Procesando imagen...";
+        resultadoEl.innerHTML = "";
+        scanLine.classList.add("scanning");
+        progressBar.classList.add("active");
+        
+        focusIndicator.style.opacity = "1";
+        setTimeout(() => { focusIndicator.style.opacity = "0"; }, 1000);
+
+        preprocesarImagen();
+
+        try {
+            const result = await Tesseract.recognize(
+                canvas, 
+                "eng",
+                { 
+                    logger: m => {
+                        if (m.status === "recognizing text") {
+                            const progress = Math.round(m.progress * 100);
+                            progressFill.style.width = progress + "%";
+                            statusEl.innerText = "Reconociendo texto... " + progress + "%";
+                        }
+                    }
+                }
+            );
+            
+            let textoLeido = result.data.text.trim().replace(/\s+/g, "").toLowerCase();
+            const confidence = result.data.confidence;
+            
+            console.log("Texto crudo leído:", result.data.text);
+            console.log("Texto limpio:", textoLeido);
+            console.log("Confianza:", confidence);
+
+            const codigoNormalizado = CODIGO_SECRETO.toLowerCase();
+            const esValido = textoLeido.includes(codigoNormalizado) || 
+                           calcularSimilitud(textoLeido, codigoNormalizado) > 0.8;
+
+            mostrarResultado(esValido, textoLeido, confidence);
+            
+        } catch (err) {
+            statusEl.innerText = "Error durante el escaneo.";
+            statusEl.className = "error";
+            console.error(err);
+        } finally {
+            isScanning = false;
+            btnScan.disabled = false;
+            scanLine.classList.remove("scanning");
+            progressBar.classList.remove("active");
+            progressFill.style.width = "0%";
+        }
+    }
+
+    function calcularSimilitud(str1, str2) {
+        if (str1 === str2) return 1;
+        if (str1.length === 0 || str2.length === 0) return 0;
+        
+        const matrix = [];
+        for (let i = 0; i <= str2.length; i++) {
+            matrix[i] = [i];
+        }
+        for (let j = 0; j <= str1.length; j++) {
+            matrix[0][j] = j;
+        }
+        
+        for (let i = 1; i <= str2.length; i++) {
+            for (let j = 1; j <= str1.length; j++) {
+                if (str2.charAt(i - 1) === str1.charAt(j - 1)) {
+                    matrix[i][j] = matrix[i - 1][j - 1];
+                } else {
+                    matrix[i][j] = Math.min(
+                        matrix[i - 1][j - 1] + 1,
+                        matrix[i][j - 1] + 1,
+                        matrix[i - 1][j] + 1
+                    );
+                }
+            }
+        }
+        
+        const maxLen = Math.max(str1.length, str2.length);
+        return 1 - (matrix[str2.length][str1.length] / maxLen);
+    }
+
+    function mostrarResultado(esCorrecto, textoDetectado, confidence) {
+        const confidenceColor = confidence > 80 ? "#28a745" : confidence > 60 ? "#ffc107" : "#dc3545";
+        
+        if (esCorrecto) {
+            statusEl.innerText = "¡Éxito!";
+            statusEl.className = "success";
+            resultadoEl.innerHTML = '<p class="success">¡Código hallado y validado!</p><div class="code-box">Detectado: ' + textoDetectado + '</div><div class="confidence-meter">Confianza: ' + Math.round(confidence) + '%<div class="confidence-bar"><div class="confidence-fill" style="width: ' + confidence + '%; background: ' + confidenceColor + '"></div></div></div>';
+        } else {
+            statusEl.innerText = "Código no válido";
+            statusEl.className = "error";
+            resultadoEl.innerHTML = '<p class="error">Código no válido.</p><div class="code-box">Se leyó: ' + (textoDetectado || "Texto no reconocido") + '</div><div class="confidence-meter">Confianza: ' + Math.round(confidence) + '%<div class="confidence-bar"><div class="confidence-fill" style="width: ' + confidence + '%; background: ' + confidenceColor + '"></div></div></div><p style="font-size: 0.8em; color: gray;">Intenta acercar más la cámara o mejorar la luz.</p>';
+        }
+    }
+
+    function toggleAutoScan() {
+        autoScanEnabled = !autoScanEnabled;
+        
+        if (autoScanEnabled) {
+            btnAuto.innerText = "Auto-Scan: ON";
+            btnAuto.classList.add("active");
+            statusEl.innerText = "Auto-scan activado. Mantén el código en el recuadro.";
+            
+            autoScanInterval = setInterval(() => {
+                if (!isScanning && stabilityCount >= STABILITY_THRESHOLD) {
+                    escanearTexto();
+                }
+            }, 2000);
+        } else {
+            btnAuto.innerText = "Auto-Scan: OFF";
+            btnAuto.classList.remove("active");
+            statusEl.innerText = "Auto-scan desactivado.";
+            
+            if (autoScanInterval) {
+                clearInterval(autoScanInterval);
+                autoScanInterval = null;
+            }
+        }
+    }
+
+    iniciarCamara();
+</script>
+
+</body>
+</html>
